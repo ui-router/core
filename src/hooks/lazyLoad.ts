@@ -56,6 +56,9 @@ const lazyLoadHook: TransitionHookFn = (transition: Transition) => {
 
     // No matching state found, so let .sync() choose the best non-state match/otherwise
     router.urlService.sync();
+    // Abort this transition; it would supersede the transition started by sync()
+    // and activate the (now deregistered) future state placeholder (issue #850)
+    return false;
   }
 
   const promises = transition
