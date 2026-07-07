@@ -1,4 +1,4 @@
-import { UIRouter, TransitionService, StateService } from '../src/index';
+import { UIRouter, TransitionService, StateService, RejectType, Rejection } from '../src/index';
 
 import { StateRegistry } from '../src/state/stateRegistry';
 import { UrlRouter } from '../src/url/urlRouter';
@@ -293,6 +293,56 @@ describe('future state', function() {
       $transitions.onSuccess({}, () => {
         expect($state.current.name).toBe('A');
         expect($state.params).toEqualValues({ id: 'def' });
+        done();
+      });
+    });
+  });
+
+  // Tests for https://github.com/ui-router/core/issues/850
+  describe('triggered by a URL sync that the lazy loaded states do not match', () => {
+    let lazyLoadCount: number;
+
+    beforeEach(() => {
+      lazyLoadCount = 0;
+      $state.defaultErrorHandler(() => {});
+      $registry.register({ name: 'notFound' });
+      router.urlService.rules.otherwise({ state: 'notFound' });
+      $registry.register({
+        name: 'A.**',
+        url: '/a',
+        lazyLoad: () => {
+          lazyLoadCount++;
+          return Promise.resolve({ states: [{ name: 'A', url: '/a/:id' }] });
+        },
+      });
+    });
+
+    it('should activate the otherwise() rule instead of the deregistered placeholder', (done) => {
+      router.urlService.url('/a/no/such/page');
+      router.urlService.sync();
+
+      $transitions.onSuccess({}, () => {
+        expect(lazyLoadCount).toBe(1);
+        expect($state.current.name).toBe('notFound');
+        expect($registry.get('A.**')).toBeFalsy();
+        done();
+      });
+    });
+
+    it('should abort the original transition to the deregistered placeholder', (done) => {
+      const errors: { targetName: string; error: Rejection }[] = [];
+      $transitions.onError({}, (trans) => {
+        errors.push({ targetName: trans.targetState().name(), error: trans.error() });
+      });
+
+      // Only change the url; the url listener syncs it (avoids starting a second, duplicate transition)
+      router.urlService.url('/a/no/such/page');
+
+      $transitions.onSuccess({}, () => {
+        expect(errors.length).toBe(1);
+        expect(errors[0].targetName).toBe('A.**');
+        expect(errors[0].error.type).toBe(RejectType.ABORTED);
+        expect($state.current.name).toBe('notFound');
         done();
       });
     });
